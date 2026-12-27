@@ -225,6 +225,22 @@ struct  ColMajorElim_  {
         sub_scaled_cols (dst_mat, src_mat, src_col, pivot_row,
                          col_begin, col_end, pivot_row + 1, dst_mat.rows ());
     }
+
+    static inline void
+    elim_determinant_step (Matrix<BASE, TYPE> &tmp,
+                           size_type r,
+                           size_type n,
+                           const TYPE &diag) noexcept  {
+
+        // Keep row-wise elimination for non-dense bases such as SymmMatrixBase,
+        // where normalizing tmp(rr, r) in place would overwrite tmp(r, rr).
+        for (size_type rr = r + 1; rr < n; ++rr)  {
+            const TYPE  piv = tmp (rr, r) / diag;
+
+            for (size_type c = r + 1; c < n; ++c)
+                tmp (rr, c) -= piv * tmp (r, c);
+        }
+    }
 };
 
 template<class TYPE>
@@ -386,6 +402,18 @@ struct  ColMajorElim_<DenseMatrixBase, TYPE>  {
             }
         }
     }
+
+    static inline void
+    elim_determinant_step (Matrix<DenseMatrixBase, TYPE> &tmp,
+                           size_type r,
+                           size_type n,
+                           const TYPE &diag) noexcept  {
+
+        for (size_type rr = r + 1; rr < n; ++rr)
+            tmp (rr, r) /= diag;
+
+        sub_scaled_cols (tmp, tmp, r, r, r + 1, n, r + 1, n);
+    }
 };
 
 // ----------------------------------------------------------------------------
@@ -546,11 +574,7 @@ Matrix<BASE, TYPE>::determinant () const {
         const value_type    diag = tmp (r, r);
 
         result *= diag;
-        for (size_type rr = r + 1; rr < n; ++rr)
-            tmp (rr, r) /= diag;
-
-        ColMajorElim_<BASE, TYPE>::sub_scaled_cols (
-            tmp, tmp, r, r, r + 1, n, r + 1, n);
+        ColMajorElim_<BASE, TYPE>::elim_determinant_step (tmp, r, n, diag);
     }
 
     return (result);

@@ -646,6 +646,27 @@ void test_invert_det_rref_type(const std::string &label, double tol) {
     }
 }
 
+void test_symm_determinant() {
+    // Regression check for SymmMatrixBase where tmp(rr, r) aliases tmp(r, rr):
+    // normalizing tmp(rr, r) in place would overwrite tmp(r, rr) and corrupt det.
+    {
+        SDMatrix s(2, 2);
+        s(0, 0) = 4.0;
+        s(0, 1) = 2.0;
+        s(1, 1) = 3.0;
+        require(std::fabs(s.determinant() - 8.0) <= 1e-12,
+                "SymmMatrixBase 2x2 determinant expected 8");
+    }
+    {
+        SDMatrix s(2, 2);
+        s(0, 0) = 5.0;
+        s(0, 1) = -3.0;
+        s(1, 1) = 7.0;
+        require(std::fabs(s.determinant() - 26.0) <= 1e-12,
+                "SymmMatrixBase 2x2 determinant expected 26");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -659,6 +680,7 @@ int main() {
 
     test_invert_det_rref_type<double>("double", 1e-10);
     test_invert_det_rref_type<float>("float", 1e-3);
+    test_symm_determinant();
 
     std::cout << "PASS: matrix_numeric_test (" << g_checks << " assertions)" << std::endl;
     return EXIT_SUCCESS;
