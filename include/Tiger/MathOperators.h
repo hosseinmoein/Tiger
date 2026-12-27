@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifndef _INCLUDED_MathOperators_h
 #define _INCLUDED_MathOperators_h 0
 
+#include <cstddef>
 #include <stdexcept>
 #include <iterator>
 
@@ -155,7 +156,7 @@ class   MatMultiplies : public MatrixOptBase  {
                      size_type rhs_row_size,
                      size_type lhs_row_size) const noexcept  {
 
-            result_type v = 0;
+            result_type v {};
 
             while (rhs_row_size-- > 0)  {
                 v += *lhs * *rhs;
@@ -191,7 +192,7 @@ class   MatColMean : public MatrixOptBase  {
         inline result_type
         operator () (ARG_TYPE &rhs, size_type rhs_row_size) const noexcept  {
 
-            result_type v = 0;
+            result_type v {};
 
             for (size_type i = 0; i < rhs_row_size; ++i, ++rhs)
                 v += *rhs;
@@ -401,6 +402,10 @@ class   MatBinExprOpt  {
         rhs_row_size () const noexcept  { return (rhs_row_size_); }
         inline size_type
         rhs_col_size () const noexcept  { return (rhs_col_size_); }
+        inline const ITER1 &
+        lhs_citer () const noexcept  { return (lhs_citer_); }
+        inline const ITER2 &
+        rhs_citer () const noexcept  { return (rhs_citer_); }
 
         inline value_type operator * () const noexcept  {
 
@@ -409,6 +414,156 @@ class   MatBinExprOpt  {
                           rhs_row_size_,
                           lhs_row_size_));
         }
+};
+
+// ----------------------------------------------------------------------------
+
+template<class ITER, template<class T> class BASE, class TYPE>
+class   MatrixExpr;
+
+// Cache-blocked column-major matrix multiplication:
+// C(m x n) += A(m x k) * B(k x n), with contiguous column-major layout
+// X(r, c) = x_ptr[c * rows + r]. Caller guarantees C is zero-initialized
+// and does not alias A or B.
+//
+template<class TYPE>
+inline void
+dense_matmul_col_major_ (const TYPE *a_ptr,
+                         const TYPE *b_ptr,
+                         TYPE *c_ptr,
+                         MatrixOptBase::size_type m,
+                         MatrixOptBase::size_type k,
+                         MatrixOptBase::size_type n) noexcept  {
+
+    typedef MatrixOptBase::size_type    size_type;
+
+    constexpr size_type MC = 64;
+    constexpr size_type KC = 64;
+    constexpr size_type NC = 64;
+
+    const std::size_t   ms = static_cast<std::size_t>(m);
+    const std::size_t   ks = static_cast<std::size_t>(k);
+
+    for (size_type jb = 0; jb < n; jb += NC)  {
+        const size_type j_end = (jb + NC < n) ? jb + NC : n;
+
+        for (size_type kb = 0; kb < k; kb += KC)  {
+            const size_type k_end = (kb + KC < k) ? kb + KC : k;
+
+            for (size_type ib = 0; ib < m; ib += MC)  {
+                const size_type i_end = (ib + MC < m) ? ib + MC : m;
+                size_type       j = jb;
+
+                for (; j + 4 <= j_end; j += 4)  {
+                    TYPE        *c0 = c_ptr + static_cast<std::size_t>(j) * ms;
+                    TYPE        *c1 = c0 + ms;
+                    TYPE        *c2 = c1 + ms;
+                    TYPE        *c3 = c2 + ms;
+                    const TYPE  *b0 = b_ptr + static_cast<std::size_t>(j) * ks;
+                    const TYPE  *b1 = b0 + ks;
+                    const TYPE  *b2 = b1 + ks;
+                    const TYPE  *b3 = b2 + ks;
+                    size_type   i = ib;
+
+                    for (; i + 4 <= i_end; i += 4)  {
+                        TYPE    c00 = c0[i],     c10 = c0[i + 1],
+                                c20 = c0[i + 2], c30 = c0[i + 3];
+                        TYPE    c01 = c1[i],     c11 = c1[i + 1],
+                                c21 = c1[i + 2], c31 = c1[i + 3];
+                        TYPE    c02 = c2[i],     c12 = c2[i + 1],
+                                c22 = c2[i + 2], c32 = c2[i + 3];
+                        TYPE    c03 = c3[i],     c13 = c3[i + 1],
+                                c23 = c3[i + 2], c33 = c3[i + 3];
+
+                        for (size_type kk = kb; kk < k_end; ++kk)  {
+                            const TYPE  *a_col =
+                                a_ptr + static_cast<std::size_t>(kk) * ms + i;
+                            const TYPE  a0 = a_col[0];
+                            const TYPE  a1 = a_col[1];
+                            const TYPE  a2 = a_col[2];
+                            const TYPE  a3 = a_col[3];
+                            const TYPE  bv0 = b0[kk];
+                            const TYPE  bv1 = b1[kk];
+                            const TYPE  bv2 = b2[kk];
+                            const TYPE  bv3 = b3[kk];
+
+                            c00 += a0 * bv0; c10 += a1 * bv0;
+                            c20 += a2 * bv0; c30 += a3 * bv0;
+                            c01 += a0 * bv1; c11 += a1 * bv1;
+                            c21 += a2 * bv1; c31 += a3 * bv1;
+                            c02 += a0 * bv2; c12 += a1 * bv2;
+                            c22 += a2 * bv2; c32 += a3 * bv2;
+                            c03 += a0 * bv3; c13 += a1 * bv3;
+                            c23 += a2 * bv3; c33 += a3 * bv3;
+                        }
+
+                        c0[i] = c00; c0[i + 1] = c10;
+                        c0[i + 2] = c20; c0[i + 3] = c30;
+                        c1[i] = c01; c1[i + 1] = c11;
+                        c1[i + 2] = c21; c1[i + 3] = c31;
+                        c2[i] = c02; c2[i + 1] = c12;
+                        c2[i + 2] = c22; c2[i + 3] = c32;
+                        c3[i] = c03; c3[i + 1] = c13;
+                        c3[i + 2] = c23; c3[i + 3] = c33;
+                    }
+
+                    for (; i < i_end; ++i)  {
+                        TYPE    c00 = c0[i];
+                        TYPE    c01 = c1[i];
+                        TYPE    c02 = c2[i];
+                        TYPE    c03 = c3[i];
+
+                        for (size_type kk = kb; kk < k_end; ++kk)  {
+                            const TYPE  a0 =
+                                a_ptr[static_cast<std::size_t>(kk) * ms + i];
+
+                            c00 += a0 * b0[kk];
+                            c01 += a0 * b1[kk];
+                            c02 += a0 * b2[kk];
+                            c03 += a0 * b3[kk];
+                        }
+
+                        c0[i] = c00;
+                        c1[i] = c01;
+                        c2[i] = c02;
+                        c3[i] = c03;
+                    }
+                }
+
+                for (; j < j_end; ++j)  {
+                    TYPE        *c0 = c_ptr + static_cast<std::size_t>(j) * ms;
+                    const TYPE  *b0 = b_ptr + static_cast<std::size_t>(j) * ks;
+
+                    for (size_type kk = kb; kk < k_end; ++kk)  {
+                        const TYPE  *a_col =
+                            a_ptr + static_cast<std::size_t>(kk) * ms;
+                        const TYPE  bv0 = b0[kk];
+
+                        for (size_type i = ib; i < i_end; ++i)
+                            c0[i] += a_col[i] * bv0;
+                    }
+                }
+            }
+        }
+    }
+}
+
+template<class ITER, template<class T> class BASE, class TYPE>
+struct  MatrixExprAssigner_  {
+
+    static inline void
+    assign (const MatrixExpr<ITER, BASE, TYPE> &expr,
+            Matrix<BASE, TYPE> &lhs)  {
+
+        typename MatrixExpr<ITER, BASE, TYPE>::const_iterator
+            rhs_citer = expr.begin ();
+
+        lhs.resize (expr.result_row_size (), expr.result_col_size ());
+        for (typename Matrix<BASE, TYPE>::col_iterator lhs_iter =
+                 lhs.col_begin ();
+             lhs_iter != lhs.col_end (); ++lhs_iter, ++rhs_citer)
+            *lhs_iter = *rhs_citer;
+    }
 };
 
 // ----------------------------------------------------------------------------
@@ -533,13 +688,7 @@ class   MatrixExpr  {
 
         void assign (MatrixType &lhs) const  {
 
-            const_iterator  rhs_citer = begin ();
-
-            lhs.resize (result_row_size (), result_col_size ());
-            for (typename MatrixType::col_iterator lhs_iter = lhs.col_begin ();
-                 lhs_iter != lhs.col_end (); ++lhs_iter, ++rhs_citer)
-                *lhs_iter = *rhs_citer;
-
+            MatrixExprAssigner_<ITER, BASE, TYPE>::assign (*this, lhs);
             return;
         }
 
@@ -621,6 +770,58 @@ class   MatrixExpr  {
         };
 
         const_iterator begin () const noexcept  { return (this); }
+};
+
+// ----------------------------------------------------------------------------
+
+template<class TYPE>
+struct  MatrixExprAssigner_<
+    MatBinExprOpt<typename Matrix<DenseMatrixBase, TYPE>::col_const_iterator,
+                  typename Matrix<DenseMatrixBase, TYPE>::col_const_iterator,
+                  MatMultiplies<TYPE>,
+                  TYPE>,
+    DenseMatrixBase,
+    TYPE>  {
+
+    typedef Matrix<DenseMatrixBase, TYPE>   MatrixType;
+    typedef MatBinExprOpt<typename MatrixType::col_const_iterator,
+                          typename MatrixType::col_const_iterator,
+                          MatMultiplies<TYPE>,
+                          TYPE>             ExprOptType;
+
+    static inline void
+    assign (const MatrixExpr<ExprOptType, DenseMatrixBase, TYPE> &expr,
+            MatrixType &lhs)  {
+
+        const ExprOptType               expr_opt = expr.get_expr_opt ();
+        const MatrixOptBase::size_type  m = expr_opt.lhs_row_size ();
+        const MatrixOptBase::size_type  k = expr_opt.rhs_row_size ();
+        const MatrixOptBase::size_type  n = expr_opt.rhs_col_size ();
+
+        if (m == 0 || k == 0 || n == 0)  {
+            lhs.resize (m, n);
+            return;
+        }
+
+        const TYPE  *a_ptr = &(*expr_opt.lhs_citer ());
+        const TYPE  *b_ptr = &(*expr_opt.rhs_citer ());
+
+        if (! lhs.empty ())  {
+            const TYPE  *lhs_ptr = &(*lhs.col_begin ());
+
+            if (a_ptr == lhs_ptr || b_ptr == lhs_ptr)  {
+                MatrixType  tmp (m, n);
+
+                dense_matmul_col_major_ (
+                    a_ptr, b_ptr, &(*tmp.col_begin ()), m, k, n);
+                lhs.swap (tmp);
+                return;
+            }
+        }
+
+        lhs.resize (m, n);
+        dense_matmul_col_major_ (a_ptr, b_ptr, &(*lhs.col_begin ()), m, k, n);
+    }
 };
 
 // ----------------------------------------------------------------------------
@@ -1285,6 +1486,30 @@ operator -= (Matrix<BASE, TYPE> &lhs,
          lhs_iter != lhs.col_end (); ++lhs_iter, ++rhs_citer)
         *lhs_iter -= *rhs_citer;
 
+    return (lhs);
+}
+
+// ----------------------------------------------------------------------------
+
+template<class TYPE>
+inline Matrix<DenseMatrixBase, TYPE> &
+operator *= (Matrix<DenseMatrixBase, TYPE> &lhs,
+             const Matrix<DenseMatrixBase, TYPE> &rhs) noexcept  {
+
+    typedef Matrix<DenseMatrixBase, TYPE>   MatrixType;
+
+    const typename MatrixType::size_type    m = lhs.rows ();
+    const typename MatrixType::size_type    k = rhs.rows ();
+    const typename MatrixType::size_type    n = rhs.columns ();
+    MatrixType                              result (m, n);
+
+    if (m != 0 && k != 0 && n != 0)
+        dense_matmul_col_major_ (&(*lhs.col_begin ()),
+                                 &(*rhs.col_begin ()),
+                                 &(*result.col_begin ()),
+                                 m, k, n);
+
+    lhs.swap (result);
     return (lhs);
 }
 

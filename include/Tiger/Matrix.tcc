@@ -27,6 +27,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <cstddef>
 #include <math.h>
 #include <algorithm>    // std::max and min
 
@@ -186,40 +187,240 @@ inline Matrix<BASE, TYPE> &Matrix<BASE, TYPE>::transpose () noexcept  {
 // ----------------------------------------------------------------------------
 
 template<template<class T> class BASE, class TYPE>
+struct  ColMajorElim_  {
+
+    typedef typename Matrix<BASE, TYPE>::size_type  size_type;
+
+    static inline void
+    sub_scaled_cols (Matrix<BASE, TYPE> &dst_mat,
+                     const Matrix<BASE, TYPE> &src_mat,
+                     size_type src_col,
+                     size_type pivot_row,
+                     size_type col_begin,
+                     size_type col_end,
+                     size_type row_begin,
+                     size_type row_end) noexcept  {
+
+        const TYPE  zero {};
+
+        for (size_type c = col_begin; c < col_end; ++c)  {
+            const TYPE  scale = dst_mat (pivot_row, c);
+
+            if (scale != zero)
+                for (size_type r = row_begin; r < row_end; ++r)
+                    dst_mat (r, c) -= src_mat (r, src_col) * scale;
+        }
+    }
+
+    static inline void
+    sub_scaled_cols_skip_row (Matrix<BASE, TYPE> &dst_mat,
+                              const Matrix<BASE, TYPE> &src_mat,
+                              size_type src_col,
+                              size_type pivot_row,
+                              size_type col_begin,
+                              size_type col_end) noexcept  {
+
+        sub_scaled_cols (dst_mat, src_mat, src_col, pivot_row,
+                         col_begin, col_end, 0, pivot_row);
+        sub_scaled_cols (dst_mat, src_mat, src_col, pivot_row,
+                         col_begin, col_end, pivot_row + 1, dst_mat.rows ());
+    }
+};
+
+template<class TYPE>
+struct  ColMajorElim_<DenseMatrixBase, TYPE>  {
+
+    typedef typename Matrix<DenseMatrixBase, TYPE>::size_type   size_type;
+
+    static inline void
+    sub_scaled_cols (Matrix<DenseMatrixBase, TYPE> &dst_mat,
+                     const Matrix<DenseMatrixBase, TYPE> &src_mat,
+                     size_type src_col,
+                     size_type pivot_row,
+                     size_type col_begin,
+                     size_type col_end,
+                     size_type row_begin,
+                     size_type row_end) noexcept  {
+
+        if (row_begin >= row_end || col_begin >= col_end)
+            return;
+
+        const std::size_t   rows = dst_mat.rows ();
+        const TYPE          zero {};
+        TYPE                *dst_base = &(*dst_mat.col_begin ());
+        const TYPE          *src = &(*src_mat.col_begin ()) +
+                                   static_cast<std::size_t>(src_col) * rows;
+        size_type           c = col_begin;
+
+        for (; c + 4 <= col_end; c += 4)  {
+            TYPE        *d0 = dst_base + static_cast<std::size_t>(c) * rows;
+            TYPE        *d1 = d0 + rows;
+            TYPE        *d2 = d1 + rows;
+            TYPE        *d3 = d2 + rows;
+            const TYPE  s0 = d0[pivot_row];
+            const TYPE  s1 = d1[pivot_row];
+            const TYPE  s2 = d2[pivot_row];
+            const TYPE  s3 = d3[pivot_row];
+
+            if (s0 != zero && s1 != zero && s2 != zero && s3 != zero)  {
+                for (size_type r = row_begin; r < row_end; ++r)  {
+                    const TYPE  sv = src[r];
+
+                    d0[r] -= sv * s0;
+                    d1[r] -= sv * s1;
+                    d2[r] -= sv * s2;
+                    d3[r] -= sv * s3;
+                }
+            }
+            else  {
+                if (s0 != zero)
+                    for (size_type r = row_begin; r < row_end; ++r)
+                        d0[r] -= src[r] * s0;
+                if (s1 != zero)
+                    for (size_type r = row_begin; r < row_end; ++r)
+                        d1[r] -= src[r] * s1;
+                if (s2 != zero)
+                    for (size_type r = row_begin; r < row_end; ++r)
+                        d2[r] -= src[r] * s2;
+                if (s3 != zero)
+                    for (size_type r = row_begin; r < row_end; ++r)
+                        d3[r] -= src[r] * s3;
+            }
+        }
+
+        for (; c < col_end; ++c)  {
+            TYPE        *d0 = dst_base + static_cast<std::size_t>(c) * rows;
+            const TYPE  s0 = d0[pivot_row];
+
+            if (s0 != zero)
+                for (size_type r = row_begin; r < row_end; ++r)
+                    d0[r] -= src[r] * s0;
+        }
+    }
+
+    static inline void
+    sub_scaled_cols_skip_row (Matrix<DenseMatrixBase, TYPE> &dst_mat,
+                              const Matrix<DenseMatrixBase, TYPE> &src_mat,
+                              size_type src_col,
+                              size_type pivot_row,
+                              size_type col_begin,
+                              size_type col_end) noexcept  {
+
+        const size_type rows = dst_mat.rows ();
+
+        if (rows <= 1 || col_begin >= col_end)
+            return;
+
+        const std::size_t   rs = rows;
+        const TYPE          zero {};
+        TYPE                *dst_base = &(*dst_mat.col_begin ());
+        const TYPE          *src = &(*src_mat.col_begin ()) +
+                                   static_cast<std::size_t>(src_col) * rs;
+        size_type           c = col_begin;
+
+        for (; c + 4 <= col_end; c += 4)  {
+            TYPE        *d0 = dst_base + static_cast<std::size_t>(c) * rs;
+            TYPE        *d1 = d0 + rs;
+            TYPE        *d2 = d1 + rs;
+            TYPE        *d3 = d2 + rs;
+            const TYPE  s0 = d0[pivot_row];
+            const TYPE  s1 = d1[pivot_row];
+            const TYPE  s2 = d2[pivot_row];
+            const TYPE  s3 = d3[pivot_row];
+
+            if (s0 != zero && s1 != zero && s2 != zero && s3 != zero)  {
+                for (size_type r = 0; r < pivot_row; ++r)  {
+                    const TYPE  sv = src[r];
+
+                    d0[r] -= sv * s0;
+                    d1[r] -= sv * s1;
+                    d2[r] -= sv * s2;
+                    d3[r] -= sv * s3;
+                }
+                for (size_type r = pivot_row + 1; r < rows; ++r)  {
+                    const TYPE  sv = src[r];
+
+                    d0[r] -= sv * s0;
+                    d1[r] -= sv * s1;
+                    d2[r] -= sv * s2;
+                    d3[r] -= sv * s3;
+                }
+            }
+            else  {
+                if (s0 != zero)  {
+                    for (size_type r = 0; r < pivot_row; ++r)
+                        d0[r] -= src[r] * s0;
+                    for (size_type r = pivot_row + 1; r < rows; ++r)
+                        d0[r] -= src[r] * s0;
+                }
+                if (s1 != zero)  {
+                    for (size_type r = 0; r < pivot_row; ++r)
+                        d1[r] -= src[r] * s1;
+                    for (size_type r = pivot_row + 1; r < rows; ++r)
+                        d1[r] -= src[r] * s1;
+                }
+                if (s2 != zero)  {
+                    for (size_type r = 0; r < pivot_row; ++r)
+                        d2[r] -= src[r] * s2;
+                    for (size_type r = pivot_row + 1; r < rows; ++r)
+                        d2[r] -= src[r] * s2;
+                }
+                if (s3 != zero)  {
+                    for (size_type r = 0; r < pivot_row; ++r)
+                        d3[r] -= src[r] * s3;
+                    for (size_type r = pivot_row + 1; r < rows; ++r)
+                        d3[r] -= src[r] * s3;
+                }
+            }
+        }
+
+        for (; c < col_end; ++c)  {
+            TYPE        *d0 = dst_base + static_cast<std::size_t>(c) * rs;
+            const TYPE  s0 = d0[pivot_row];
+
+            if (s0 != zero)  {
+                for (size_type r = 0; r < pivot_row; ++r)
+                    d0[r] -= src[r] * s0;
+                for (size_type r = pivot_row + 1; r < rows; ++r)
+                    d0[r] -= src[r] * s0;
+            }
+        }
+    }
+};
+
+// ----------------------------------------------------------------------------
+
+template<template<class T> class BASE, class TYPE>
 inline Matrix<BASE, TYPE> &Matrix<BASE, TYPE>::invert ()  {
 
     if (! is_square ())
         throw NotSquare ();
 
-    Matrix   tmp (BaseClass::rows (), BaseClass::columns ());
+    const size_type n = BaseClass::rows ();
+    Matrix          tmp (n, n);
 
     tmp.identity ();
-    for (size_type r = 0; r < BaseClass::rows (); ++r)  {
+    for (size_type r = 0; r < n; ++r)  {
         const size_type indx = ppivot_ (r);
 
         if (indx == BaseClass::_NOPOS)
             throw Singular ();
 
         if (indx != 0)
-            for (size_type c = 0; c < BaseClass::columns (); ++c)
+            for (size_type c = 0; c < n; ++c)
                 std::swap (tmp (r, c), tmp (indx, c));
 
         const value_type    diag = BaseClass::at (r, r);
 
-        for (size_type c = 0; c < BaseClass::columns (); ++c)  {
+        for (size_type c = r + 1; c < n; ++c)
             BaseClass::at (r, c) /= diag;
+        for (size_type c = 0; c < n; ++c)
             tmp (r, c) /= diag;
-        }
 
-        for (size_type rr = 0; rr < BaseClass::rows (); ++rr)
-            if (rr != r)  {
-                const value_type    off_diag = BaseClass::at (rr, r);
-
-                for (size_type c = 0; c < BaseClass::columns (); ++c)  {
-                    BaseClass::at (rr, c) -= off_diag * BaseClass::at (r, c);
-                    tmp (rr, c) -= off_diag * tmp (r, c);
-                }
-            }
+        ColMajorElim_<BASE, TYPE>::sub_scaled_cols_skip_row (
+            *this, *this, r, r, r + 1, n);
+        ColMajorElim_<BASE, TYPE>::sub_scaled_cols_skip_row (
+            tmp, *this, r, r, 0, n);
     }
 
     BaseClass::swap (tmp);
@@ -241,22 +442,25 @@ template<template<class T> class BASE, class TYPE>
 inline Matrix<BASE, TYPE> &
 Matrix<BASE, TYPE>::rref (size_type &rank) noexcept  {
 
+    const size_type rows = BaseClass::rows ();
+    const size_type cols = BaseClass::columns ();
+
     rank = 0;
-    for (size_type r = 0; r < BaseClass::rows (); ++r)  {
-        if (r >= BaseClass::columns () || ppivot_ (r) == BaseClass::_NOPOS)
+    for (size_type r = 0; r < rows; ++r)  {
+        if (r >= cols || ppivot_ (r) == BaseClass::_NOPOS)
             break;
 
         const value_type    diag = BaseClass::at (r, r);
 
-        for (size_type c = r; c < BaseClass::columns (); ++c)
+        for (size_type c = r; c < cols; ++c)
             BaseClass::at (r, c) /= diag;
 
-        for (size_type rr = r + 1; rr < BaseClass::rows (); ++rr)  {
-            const value_type    below_diag = BaseClass::at (rr, r);
+        ColMajorElim_<BASE, TYPE>::sub_scaled_cols (
+            *this, *this, r, r, r + 1, cols, r + 1, rows);
 
-            for (size_type c = r; c < BaseClass::columns (); ++c)
-                BaseClass::at (rr, c) -= below_diag * BaseClass::at (r, c);
-        }
+        for (size_type rr = r + 1; rr < rows; ++rr)
+            BaseClass::at (rr, r) = value_type(0.0);
+
         rank += 1;
     }
 
@@ -326,10 +530,11 @@ Matrix<BASE, TYPE>::determinant () const {
     if (! is_square ())
         throw NotSquare ();
 
-    Matrix       tmp (*this);
-    value_type   result (1.0);
+    const size_type n = BaseClass::rows ();
+    Matrix          tmp (*this);
+    value_type      result (1.0);
 
-    for (size_type r = 0; r < BaseClass::rows (); ++r)  {
+    for (size_type r = 0; r < n; ++r)  {
         const size_type indx = tmp.ppivot_ (r);
 
         if (indx == BaseClass::_NOPOS)
@@ -341,12 +546,11 @@ Matrix<BASE, TYPE>::determinant () const {
         const value_type    diag = tmp (r, r);
 
         result *= diag;
-        for (size_type rr = r + 1; rr < BaseClass::rows (); ++rr)  {
-            const value_type    piv = tmp (rr, r) / diag;
+        for (size_type rr = r + 1; rr < n; ++rr)
+            tmp (rr, r) /= diag;
 
-            for (size_type c = r + 1; c < BaseClass::columns (); ++c)
-                tmp (rr, c) -= piv * tmp (r, c);
-        }
+        ColMajorElim_<BASE, TYPE>::sub_scaled_cols (
+            tmp, tmp, r, r, r + 1, n, r + 1, n);
     }
 
     return (result);
@@ -1260,49 +1464,50 @@ inline void Matrix<BASE, TYPE>::lud (Matrix &L, Matrix &U) const {
     if (! is_square ())
         throw NotSquare ();
 
-    Matrix  self_tmp = *this;
+    const size_type n = BaseClass::rows ();
+    Matrix          self_tmp = *this;
 
-    for (size_type c = 0; c < BaseClass::columns (); ++c)  {
+    for (size_type c = 0; c < n; ++c)  {
        // Find pivot.
        //
         size_type   p = c;
 
-        for (size_type r = c + 1; r < BaseClass::rows (); ++r)
+        for (size_type r = c + 1; r < n; ++r)
             if (abs__ (self_tmp (r, c)) > abs__ (self_tmp (p, c)))
                 p = r;
 
        // Exchange if necessary.
        //
         if (p != c)
-            for (size_type cc = 0; cc < BaseClass::columns (); ++cc)
+            for (size_type cc = 0; cc < n; ++cc)
                 std::swap (self_tmp (p, cc), self_tmp (c, cc));
 
        // Compute multipliers and eliminate c-th column.
        //
-        if (self_tmp (c, c) != value_type(0.0))
-            for (size_type r = c + 1; r < BaseClass::rows (); ++r)  {
-                self_tmp (r, c) /= self_tmp (c, c);
+        const value_type    pivot = self_tmp (c, c);
 
-                for (size_type cc = c + 1; cc < BaseClass::columns (); ++cc)
-                    self_tmp (r, cc) -= self_tmp (r, c) * self_tmp (c, cc);
-            }
+        if (pivot != value_type(0.0))  {
+            for (size_type r = c + 1; r < n; ++r)
+                self_tmp (r, c) /= pivot;
+
+            ColMajorElim_<BASE, TYPE>::sub_scaled_cols (
+                self_tmp, self_tmp, c, c, c + 1, n, c + 1, n);
+        }
     }
 
-    Matrix  l_tmp (BaseClass::rows (), BaseClass::columns ());
+    Matrix  l_tmp (n, n);
 
-    for (size_type r = 0; r < BaseClass::rows (); ++r)
-        for (size_type c = 0; c < BaseClass::columns (); ++c)
-            if (r > c)
-                l_tmp (r, c) = self_tmp (r, c);
-            else if (r == c)
-                l_tmp (r, c) = value_type(1.0);
+    for (size_type c = 0; c < n; ++c)  {
+        l_tmp (c, c) = value_type(1.0);
+        for (size_type r = c + 1; r < n; ++r)
+            l_tmp (r, c) = self_tmp (r, c);
+    }
 
-    Matrix  u_tmp (BaseClass::columns (), BaseClass::columns ());
+    Matrix  u_tmp (n, n);
 
-    for (size_type c = 0; c < BaseClass::columns (); ++c)
-        for (size_type r = 0; r < u_tmp.rows (); ++r)
-            if (c <= r)
-                u_tmp (c,  r) = self_tmp (c, r);
+    for (size_type c = 0; c < n; ++c)
+        for (size_type r = 0; r <= c; ++r)
+            u_tmp (r, c) = self_tmp (r, c);
 
     L.swap (l_tmp);
     U.swap (u_tmp);
