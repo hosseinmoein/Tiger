@@ -109,7 +109,7 @@ install_basic_package_files(${PROJECT_NAME}
 # Add the uninstall target
 include(AddUninstallTarget)
 
-# Build the test binary
+# Build the test binaries
 add_executable(matrix_tester src/matrix_tester.cc)
 target_include_directories(matrix_tester PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 if (UNIX)
@@ -119,11 +119,17 @@ if (UNIX)
   target_link_libraries(matrix_tester Threads::Threads)
 endif (UNIX)
 
+add_executable(matrix_numeric_test test/matrix_numeric_test.cc)
+target_include_directories(matrix_numeric_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Enable ctest, testing so we can see if unit tests pass or fail in CI
 enable_testing()
 add_test(NAME matrix_tester
          COMMAND matrix_tester
          WORKING_DIRECTORY $<TARGET_FILE_DIR:matrix_tester>)
+add_test(NAME matrix_numeric_test
+         COMMAND matrix_numeric_test
+         WORKING_DIRECTORY $<TARGET_FILE_DIR:matrix_numeric_test>)
 
 message("-- Copying files for testing")
 # Ctest require this files in the build dir, on all platforms
