@@ -122,9 +122,12 @@ _resize (size_type in_row,
          bool set_all_to_def,
          const_reference def_value)  {
 
+    // resize initializes every element when the storage is empty.
+    const bool  fill_existing = set_all_to_def && ! data_.empty ();
+
     if (data_size != data_.size ())
         data_.resize (data_size, def_value);
-    if (set_all_to_def)
+    if (fill_existing)
         std::fill (data_.begin (), data_.end (), def_value);
 
     rows_ = in_row;
