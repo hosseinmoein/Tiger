@@ -646,6 +646,28 @@ void test_invert_det_rref_type(const std::string &label, double tol) {
     }
 }
 
+void test_resize_fill() {
+    DDMatrix a;
+    a.resize(2, 3, 4.0);
+    const DDMatrix sum = a + a;
+    for (unsigned int r = 0; r < 2; ++r)
+        for (unsigned int c = 0; c < 3; ++c)
+            require(sum(r, c) == 8.0, "fresh resize or sum mismatch");
+
+    a(1, 1) = -2.0;
+    a.resize(3, 2, a(1, 1));
+    require(a.rows() == 3 && a.columns() == 2, "reshape dimensions");
+    for (unsigned int r = 0; r < 3; ++r)
+        for (unsigned int c = 0; c < 2; ++c)
+            require(a(r, c) == -2.0, "reshape did not reset existing values");
+
+    a.resize(3, 4, 5.0);
+    require(a(0, 0) == 5.0 && a(2, 3) == 5.0, "resize growth mismatch");
+    a.clear();
+    a.resize(1, 2, 9.0);
+    require(a(0, 0) == 9.0 && a(0, 1) == 9.0, "resize after clear mismatch");
+}
+
 void test_symm_determinant() {
     // Regression check for SymmMatrixBase where tmp(rr, r) aliases tmp(r, rr):
     // normalizing tmp(rr, r) in place would overwrite tmp(r, rr) and corrupt det.
@@ -680,6 +702,7 @@ int main() {
 
     test_invert_det_rref_type<double>("double", 1e-10);
     test_invert_det_rref_type<float>("float", 1e-3);
+    test_resize_fill();
     test_symm_determinant();
 
     std::cout << "PASS: matrix_numeric_test (" << g_checks << " assertions)" << std::endl;
